@@ -32,7 +32,7 @@ const world = {
   groundY: 0,
   speed: BASE_SPEED,
   distance: 0,
-  state: 'playing',          // 'playing' | 'over'
+  state: 'menu',             // 'menu' | 'playing' | 'paused' | 'over'
   spawnTimer: 0,
   nextSpawnGap: 1.4,         // s
 };
@@ -81,7 +81,9 @@ function resetGame() {
 }
 
 function jump() {
+  if (world.state === 'menu') { resetGame(); return; }
   if (world.state === 'over') { resetGame(); return; }
+  if (world.state === 'paused') { world.state = 'playing'; return; }
   if (player.onGround) {
     player.vy = JUMP_VELOCITY;
     player.onGround = false;
@@ -254,6 +256,7 @@ function draw() {
   drawPlayer();
 
   // HUD: taškai ir rekordas
+  if (world.state !== 'menu') {
   ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 20px monospace';
@@ -262,6 +265,7 @@ function draw() {
   ctx.fillStyle = '#8899aa';
   ctx.fillText(`REK: ${String(highScore).padStart(5, '0')}`, view.w - 14, 50);
   ctx.textAlign = 'left';
+  }
 
   if (world.state === 'over') {
     ctx.fillStyle = 'rgba(0,0,0,0.65)';
@@ -279,6 +283,35 @@ function draw() {
     ctx.fillStyle = '#ffffff';
     ctx.font = '15px monospace';
     ctx.fillText('Bakstelėk / Space – žaisti dar kartą', view.w / 2, view.h / 2 + 58);
+    ctx.textAlign = 'left';
+  }
+
+  if (world.state === 'menu') {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 0, view.w, view.h);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 36px monospace';
+    ctx.fillText('PIXEL RUN', view.w / 2, view.h / 2 - 46);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '15px monospace';
+    ctx.fillText('Tap – šuolis  ·  Swipe žemyn – lenktis', view.w / 2, view.h / 2 + 2);
+    ctx.fillText(`REKORDAS: ${highScore}`, view.w / 2, view.h / 2 + 30);
+    ctx.fillStyle = '#f1c40f';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillText('▶ Bakstelėk, kad pradėtum', view.w / 2, view.h / 2 + 72);
+    ctx.textAlign = 'left';
+  }
+
+  if (world.state === 'paused') {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0, 0, view.w, view.h);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 26px monospace';
+    ctx.fillText('PAUZĖ', view.w / 2, view.h / 2 - 6);
+    ctx.font = '15px monospace';
+    ctx.fillText('Bakstelėk / Space – tęsti', view.w / 2, view.h / 2 + 28);
     ctx.textAlign = 'left';
   }
 }
@@ -345,7 +378,15 @@ canvas.addEventListener('touchend', (e) => {
 
 // Pelė ir klaviatūra desktop testavimui
 canvas.addEventListener('mousedown', () => jump());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && world.state === 'playing') world.state = 'paused';
+});
+
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
   if (e.code === 'ArrowDown') { e.preventDefault(); duck(); }
+  if (e.code === 'KeyP') {
+    if (world.state === 'playing') world.state = 'paused';
+    else if (world.state === 'paused') world.state = 'playing';
+  }
 });
