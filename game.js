@@ -44,6 +44,13 @@ const player = {
 
 let obstacles = [];
 
+// ---------- Taškai ir rekordas (Issue #5) ----------
+const HS_KEY = 'pixelrun-highscore';
+let highScore = 0;
+try { highScore = parseInt(localStorage.getItem(HS_KEY), 10) || 0; } catch (e) { /* pvz., private mode */ }
+let score = 0;
+let newRecord = false;
+
 function playerBox() {
   const h = player.ducking ? player.h * 0.55 : player.h;
   const w = player.w * (player.ducking ? 1.35 : 1);
@@ -68,6 +75,8 @@ function resetGame() {
   world.spawnTimer = 0;
   world.nextSpawnGap = 1.4;
   obstacles = [];
+  score = 0;
+  newRecord = false;
   resetPlayer();
 }
 
@@ -137,6 +146,7 @@ function update(dt) {
   // sunkumo augimas
   world.speed = Math.min(MAX_SPEED, world.speed + SPEED_RAMP * dt);
   world.distance += world.speed * dt;
+  score = Math.floor(world.distance / 10);
 
   // veikėjas
   player.vy += GRAVITY * dt;
@@ -166,6 +176,11 @@ function update(dt) {
     if (o.type === 'bird') o.flap += dt * 16;
     if (aabb(pb, o)) {
       world.state = 'over';
+      if (score > highScore) {
+        highScore = score;
+        newRecord = true;
+        try { localStorage.setItem(HS_KEY, String(highScore)); } catch (e) {}
+      }
     }
   }
   obstacles = obstacles.filter(o => o.x + o.w > -20);
@@ -238,20 +253,32 @@ function draw() {
   for (const o of obstacles) drawObstacle(o);
   drawPlayer();
 
+  // HUD: taškai ir rekordas
+  ctx.textAlign = 'right';
   ctx.fillStyle = '#ffffff';
-  ctx.font = '16px monospace';
-  ctx.fillText(`PIXEL RUN #3  dist: ${Math.floor(world.distance / 10)}m  greitis: ${Math.round(world.speed)}`, 12, 28);
+  ctx.font = 'bold 20px monospace';
+  ctx.fillText(String(score).padStart(5, '0'), view.w - 14, 30);
+  ctx.font = '13px monospace';
+  ctx.fillStyle = '#8899aa';
+  ctx.fillText(`REK: ${String(highScore).padStart(5, '0')}`, view.w - 14, 50);
+  ctx.textAlign = 'left';
 
   if (world.state === 'over') {
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillStyle = 'rgba(0,0,0,0.65)';
     ctx.fillRect(0, 0, view.w, view.h);
-    ctx.fillStyle = '#e94560';
-    ctx.font = 'bold 28px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('GAME OVER', view.w / 2, view.h / 2 - 10);
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 30px monospace';
+    ctx.fillText('GAME OVER', view.w / 2, view.h / 2 - 44);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 20px monospace';
+    ctx.fillText(`TAŠKAI: ${score}`, view.w / 2, view.h / 2 - 6);
     ctx.font = '16px monospace';
-    ctx.fillText('Bakstelėk / Space – iš naujo', view.w / 2, view.h / 2 + 24);
+    ctx.fillStyle = newRecord ? '#f1c40f' : '#8899aa';
+    ctx.fillText(newRecord ? '🏆 NAUJAS REKORDAS!' : `REKORDAS: ${highScore}`, view.w / 2, view.h / 2 + 24);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '15px monospace';
+    ctx.fillText('Bakstelėk / Space – žaisti dar kartą', view.w / 2, view.h / 2 + 58);
     ctx.textAlign = 'left';
   }
 }
