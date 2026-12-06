@@ -21,7 +21,6 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 resize();
-initBg();
 
 const GRAVITY = 2600;
 const JUMP_VELOCITY = -1000;
@@ -485,6 +484,7 @@ function frame(now) {
     fpsTime = 0;
   }
 }
+initBg();
 requestAnimationFrame(frame);
 
 // ---------- Valdymas (Issue #4) ----------
