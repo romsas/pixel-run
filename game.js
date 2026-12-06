@@ -28,6 +28,45 @@ const BASE_SPEED = 320;      // px/s
 const MAX_SPEED = 720;
 const SPEED_RAMP = 8;        // px/s kiekvieną sekundę
 
+// ---------- Garsai (Issue #7): Web Audio, be failu ----------
+let audioCtx = null;
+let muted = false;
+try { muted = localStorage.getItem('pixelrun-muted') === '1'; } catch (e) {}
+
+function ensureAudio() {
+  // Mobilieji reikalauja audio context paleidimo is user gesture
+  if (!audioCtx) {
+    try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function beep(freq, dur, type = 'square', vol = 0.08, slideTo = null) {
+  if (muted || !audioCtx) return;
+  const t0 = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+  gain.gain.setValueAtTime(vol, t0);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur);
+}
+
+const sfx = {
+  jump:   () => beep(320, 0.12, 'square', 0.06, 560),
+  die:    () => beep(220, 0.45, 'sawtooth', 0.09, 60),
+  record: () => { beep(660, 0.1, 'square', 0.07); setTimeout(() => beep(880, 0.15, 'square', 0.07), 110); },
+};
+
+function toggleMute() {
+  muted = !muted;
+  try { localStorage.setItem('pixelrun-muted', muted ? '1' : '0'); } catch (e) {}
+}
+
 const world = {
   groundY: 0,
   speed: BASE_SPEED,
@@ -88,6 +127,7 @@ function jump() {
     player.vy = JUMP_VELOCITY;
     player.onGround = false;
     player.ducking = false;
+    sfx.jump();
   }
 }
 
@@ -178,10 +218,12 @@ function update(dt) {
     if (o.type === 'bird') o.flap += dt * 16;
     if (aabb(pb, o)) {
       world.state = 'over';
+      sfx.die();
       if (score > highScore) {
         highScore = score;
         newRecord = true;
         try { localStorage.setItem(HS_KEY, String(highScore)); } catch (e) {}
+        sfx.record();
       }
     }
   }
@@ -265,6 +307,11 @@ function draw() {
   ctx.fillStyle = '#8899aa';
   ctx.fillText(`REK: ${String(highScore).padStart(5, '0')}`, view.w - 14, 50);
   ctx.textAlign = 'left';
+  if (muted) {
+    ctx.fillStyle = '#8899aa';
+    ctx.font = '13px monospace';
+    ctx.fillText('🔇 M', 12, 50);
+  }
   }
 
   if (world.state === 'over') {
@@ -352,6 +399,7 @@ const SWIPE_MIN_DIST = 40;  // px
 
 canvas.addEventListener('touchstart', (e) => {
   e.preventDefault(); // neleidžiam scroll/zoom
+  ensureAudio();
   const t = e.changedTouches[0];
   touchStart = { x: t.clientX, y: t.clientY, time: performance.now() };
 }, { passive: false });
@@ -377,7 +425,7 @@ canvas.addEventListener('touchend', (e) => {
 }, { passive: false });
 
 // Pelė ir klaviatūra desktop testavimui
-canvas.addEventListener('mousedown', () => jump());
+canvas.addEventListener('mousedown', () => { ensureAudio(); jump(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && world.state === 'playing') world.state = 'paused';
 });
@@ -385,6 +433,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
   if (e.code === 'ArrowDown') { e.preventDefault(); duck(); }
+  if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyP') {
     if (world.state === 'playing') world.state = 'paused';
     else if (world.state === 'paused') world.state = 'playing';
