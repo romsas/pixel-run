@@ -21,6 +21,7 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 resize();
+initBg();
 
 const GRAVITY = 2600;
 const JUMP_VELOCITY = -1000;
@@ -82,6 +83,25 @@ const player = {
 };
 
 let obstacles = [];
+
+// ---------- Parallax fonas (Issue #9) ----------
+const bg = {
+  clouds: [],
+  hills: [],
+  t: 0,
+  cycle: 0,        // 0 = diena, 1 = naktis (slysta tarpinem)
+};
+
+function initBg() {
+  bg.clouds = [];
+  for (let i = 0; i < 5; i++) {
+    bg.clouds.push({ x: Math.random() * view.w, y: view.h * (0.08 + Math.random() * 0.25), s: 0.7 + Math.random() * 0.8 });
+  }
+  bg.hills = [];
+  for (let i = 0; i < 8; i++) {
+    bg.hills.push({ x: i * 300, h: view.h * (0.1 + Math.random() * 0.12) });
+  }
+}
 
 // ---------- Taškai ir rekordas (Issue #5) ----------
 const HS_KEY = 'pixelrun-highscore';
@@ -204,6 +224,21 @@ function update(dt) {
   }
   if (player.onGround) player.runPhase += dt * 12;
 
+  // parallax
+  bg.t += dt;
+  const dx = world.speed * dt;
+  for (const c of bg.clouds) {
+    c.x -= dx * 0.12 * c.s;
+    if (c.x < -120) { c.x = view.w + 60; c.y = view.h * (0.08 + Math.random() * 0.25); }
+  }
+  for (const h of bg.hills) {
+    h.x -= dx * 0.35;
+    if (h.x < -320) h.x += 8 * 300;
+  }
+  // diena/naktis: slysta pagal taškus (kiek 500m = vienas perjungimas)
+  const dayPhase = Math.floor(score / 500) % 2;
+  bg.cycle += (dayPhase - bg.cycle) * Math.min(1, dt * 0.8);
+
   // spawn
   world.spawnTimer += dt;
   if (world.spawnTimer >= world.nextSpawnGap) {
@@ -287,15 +322,77 @@ function drawObstacle(o) {
 
 function draw() {
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-  ctx.fillStyle = '#1a1a2e';
+  // dangus diena <-> naktis (lerp)
+  const n = bg.cycle;
+  const skyR = Math.round(26 + (10 - 26) * n);
+  const skyG = Math.round(26 + (10 - 26) * n);
+  const skyB = Math.round(46 + (56 - 46) * n);
+  ctx.fillStyle = `rgb(${skyR},${skyG},${skyB})`;
   ctx.fillRect(0, 0, view.w, view.h);
+
+  // saule/menulis
+  ctx.fillStyle = n < 0.5 ? 'rgba(241,196,15,0.85)' : 'rgba(230,230,250,0.85)';
+  const sx = view.w * 0.8, sy = view.h * 0.14, sr = 22;
+  ctx.beginPath();
+  ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+  ctx.fill();
+  if (n >= 0.5) { // menulio „skiaudas"
+    ctx.fillStyle = `rgb(${skyR},${skyG},${skyB})`;
+    ctx.beginPath();
+    ctx.arc(sx + 8, sy - 4, sr * 0.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // žvaigždės naktį
+  if (n > 0.3) {
+    ctx.fillStyle = `rgba(255,255,255,${(n - 0.3) * 1.2})`;
+    for (let i = 0; i < 20; i++) {
+      const stx = (i * 137 + 40) % view.w;
+      const sty = (i * 71 + 20) % (world.groundY * 0.6);
+      const tw = 0.5 + 0.5 * Math.sin(bg.t * 2 + i);
+      ctx.fillRect(stx, sty, 2 * tw, 2 * tw);
+    }
+  }
+
+  // kalnai (tolimas sluoksnis)
+  ctx.fillStyle = '#16213e';
+  for (const h of bg.hills) {
+    ctx.beginPath();
+    ctx.moveTo(h.x - 160, world.groundY);
+    ctx.lineTo(h.x, world.groundY - h.h);
+    ctx.lineTo(h.x + 160, world.groundY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // debesis
+  for (const c of bg.clouds) {
+    ctx.fillStyle = n < 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.07)';
+    const s = 26 * c.s;
+    ctx.fillRect(c.x, c.y, s * 2.2, s);
+    ctx.fillRect(c.x + s * 0.5, c.y - s * 0.55, s * 1.2, s * 0.6);
+  }
+
+  // žemė
   ctx.fillStyle = '#16213e';
   ctx.fillRect(0, world.groundY, view.w, view.h - world.groundY);
   ctx.fillStyle = '#0f3460';
   ctx.fillRect(0, world.groundY, view.w, 3);
+  // žemės bruožai, slenka su greičiu (jutos greitis)
+  ctx.fillStyle = '#0f3460';
+  for (let i = 0; i < 10; i++) {
+    const gx = ((i * 173 - bg.t * world.speed * 0.9) % (view.w + 80) + view.w + 80) % (view.w + 80) - 40;
+    ctx.fillRect(gx, world.groundY + 12 + (i % 3) * 10, 26, 3);
+  }
 
   for (const o of obstacles) drawObstacle(o);
   drawPlayer();
+
+  // dulkes nuo koju
+  if (player.onGround && world.state === 'playing') {
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    const pd = (bg.t * 30) % 1;
+    ctx.fillRect(player.x - 8 - pd * 14, world.groundY - 4, 5, 4);
+  }
 
   // HUD: taškai ir rekordas
   if (world.state !== 'menu') {
