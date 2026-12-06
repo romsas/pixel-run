@@ -283,8 +283,42 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// Laikinas klaviatūros testavimas (#4 bus pilnas touch valdymas)
+// ---------- Valdymas (Issue #4) ----------
+// Touch: tap (bakstelėjimas) = šuolis; swipe žemyn = prisilenkimas.
+let touchStart = null;
+const TAP_MAX_DIST = 18;    // px
+const TAP_MAX_TIME = 300;   // ms
+const SWIPE_MIN_DIST = 40;  // px
+
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault(); // neleidžiam scroll/zoom
+  const t = e.changedTouches[0];
+  touchStart = { x: t.clientX, y: t.clientY, time: performance.now() };
+}, { passive: false });
+
+canvas.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+}, { passive:false });
+
+canvas.addEventListener('touchend', (e) => {
+  e.preventDefault();
+  if (!touchStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  const dt = performance.now() - touchStart.time;
+  touchStart = null;
+
+  if (dy > SWIPE_MIN_DIST && Math.abs(dy) > Math.abs(dx) && dt < 500) {
+    duck();                      // swipe žemyn
+  } else if (Math.hypot(dx, dy) < TAP_MAX_DIST && dt < TAP_MAX_TIME) {
+    jump();                      // tap
+  }
+}, { passive: false });
+
+// Pelė ir klaviatūra desktop testavimui
+canvas.addEventListener('mousedown', () => jump());
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' || e.code === 'ArrowUp') jump();
-  if (e.code === 'ArrowDown') duck();
+  if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); jump(); }
+  if (e.code === 'ArrowDown') { e.preventDefault(); duck(); }
 });
