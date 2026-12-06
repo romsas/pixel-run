@@ -1,4 +1,4 @@
-// Pixel Run – Issue #2: Veikėjas su šuoliu, gravitacija ir prisilenkimu.
+// Pixel Run – Issue #3: kliūčių sistemos, scroll'as ir sunkumo augimas.
 'use strict';
 
 const FIXED_STEP = 1 / 60;
@@ -22,32 +22,38 @@ window.addEventListener('resize', resize);
 window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 resize();
 
-// ---------- Žaidimo būsena ----------
+const GRAVITY = 2600;
+const JUMP_VELOCITY = -1000;
+const BASE_SPEED = 320;      // px/s
+const MAX_SPEED = 720;
+const SPEED_RAMP = 8;        // px/s kiekvieną sekundę
+
 const world = {
   groundY: 0,
-  speed: 320,        // px/s (Scroll'as bus #3)
+  speed: BASE_SPEED,
   distance: 0,
+  state: 'playing',          // 'playing' | 'over'
+  spawnTimer: 0,
+  nextSpawnGap: 1.4,         // s
 };
-
-const GRAVITY = 2600;      // px/s^2
-const JUMP_VELOCITY = -980;
 
 const player = {
-  x: 0,               // perskaičiuojamas pagal ploti
-  y: 0,
-  vy: 0,
-  w: 34,
-  h: 46,
-  onGround: true,
-  ducking: false,
-  duckTimer: 0,       // kiek trukks prisilenkimas (s)
-  runPhase: 0,        // bėgimo animacijos fazė
+  x: 0, y: 0, vy: 0, w: 30, h: 42,
+  onGround: true, ducking: false, duckTimer: 0, runPhase: 0,
 };
 
+let obstacles = [];
+
+function playerBox() {
+  const h = player.ducking ? player.h * 0.55 : player.h;
+  const w = player.w * (player.ducking ? 1.35 : 1);
+  return { x: player.x, y: player.y + (player.h - h), w, h };
+}
+
 function resetPlayer() {
-  player.w = Math.max(26, Math.min(view.w, view.h) * 0.07);
-  player.h = player.w * 1.35;
-  player.x = view.w * 0.18;
+  player.w = Math.max(24, Math.min(view.w, view.h) * 0.06);
+  player.h = player.w * 1.4;
+  player.x = view.w * 0.16;
   player.y = world.groundY - player.h;
   player.vy = 0;
   player.onGround = true;
@@ -55,8 +61,18 @@ function resetPlayer() {
   player.duckTimer = 0;
 }
 
-// ---------- Veiksmo API (naudos valdymas #4) ----------
+function resetGame() {
+  world.speed = BASE_SPEED;
+  world.distance = 0;
+  world.state = 'playing';
+  world.spawnTimer = 0;
+  world.nextSpawnGap = 1.4;
+  obstacles = [];
+  resetPlayer();
+}
+
 function jump() {
+  if (world.state === 'over') { resetGame(); return; }
   if (player.onGround) {
     player.vy = JUMP_VELOCITY;
     player.onGround = false;
@@ -64,95 +80,182 @@ function jump() {
   }
 }
 
-function duck(duration = 0.6) {
-  if (!player.onGround) {
-    // ore: greitas nusileidimas
-    player.vy = Math.max(player.vy, 900);
-    return;
+function duck(duration = 0.55) {
+  if (world.state === 'over') return;
+  if (player.onGround) {
+    player.ducking = true;
+    player.duckTimer = duration;
+  } else {
+    player.vy = Math.max(player.vy, 1100); // greitas nusileidimas ore
   }
-  player.ducking = true;
-  player.duckTimer = duration;
 }
 
-// ---------- Update ----------
+// ---------- Kliūtys ----------
+function spawnObstacle() {
+  const gY = world.groundY;
+  const roll = Math.random();
+  if (roll < 0.55) {
+    // kaktusas (1–3 vnt.) – peršokti
+    const count = 1 + Math.floor(Math.random() * Math.min(3, 1 + world.distance / 4000));
+    const cw = player.w * 0.55;
+    const ch = player.h * (0.7 + Math.random() * 0.5);
+    obstacles.push({
+      type: 'cactus', count,
+      x: view.w + 40, y: gY - ch,
+      w: cw * count + (count - 1) * 6, h: ch, cw,
+    });
+  } else if (roll < 0.85) {
+    // žemas paukštis – peršokti arba... (aukštesnis: prisilenkti)
+    const high = Math.random() < 0.5;
+    const bw = player.w * 0.9, bh = player.w * 0.6;
+    const y = high ? gY - player.h * 1.15 : gY - bh - 4;
+    obstacles.push({ type: 'bird', x: view.w + 40, y, w: bw, h: bh, flap: 0 });
+  } else {
+    // akmuo – trumpas, peršokti
+    const cw = player.w * 0.8, ch = player.h * 0.5;
+    obstacles.push({ type: 'rock', x: view.w + 40, y: gY - ch, w: cw, h: ch });
+  }
+}
+
+function scheduleSpawn() {
+  // Tarpas mažėja su greičiu, bet visada paliekam bent 0.55s reakcijos laiko
+  const minGap = Math.max(0.55, 1.5 - world.speed / MAX_SPEED);
+  world.nextSpawnGap = minGap + Math.random() * 0.9;
+  world.spawnTimer = 0;
+}
+
+function aabb(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
 function update(dt) {
   world.groundY = view.h - Math.max(56, view.h * 0.18);
-  if (player.y === 0 || Math.abs(player.x - view.w * 0.18) > 2) resetPlayer();
+  if (player.y === 0) resetPlayer();
 
-  // gravitacija
+  if (world.state !== 'playing') return;
+
+  // sunkumo augimas
+  world.speed = Math.min(MAX_SPEED, world.speed + SPEED_RAMP * dt);
+  world.distance += world.speed * dt;
+
+  // veikėjas
   player.vy += GRAVITY * dt;
   player.y += player.vy * dt;
-
   if (player.y >= world.groundY - player.h) {
     player.y = world.groundY - player.h;
     player.vy = 0;
     player.onGround = true;
   }
-
-  // prisilenkimo pabaiga
   if (player.ducking) {
     player.duckTimer -= dt;
     if (player.duckTimer <= 0) player.ducking = false;
   }
-
-  // bėgimo animacija
   if (player.onGround) player.runPhase += dt * 12;
 
-  world.distance += world.speed * dt;
+  // spawn
+  world.spawnTimer += dt;
+  if (world.spawnTimer >= world.nextSpawnGap) {
+    spawnObstacle();
+    scheduleSpawn();
+  }
+
+  // kliūčių judėjimas ir kolizijos
+  const pb = playerBox();
+  for (const o of obstacles) {
+    o.x -= world.speed * dt;
+    if (o.type === 'bird') o.flap += dt * 16;
+    if (aabb(pb, o)) {
+      world.state = 'over';
+    }
+  }
+  obstacles = obstacles.filter(o => o.x + o.w > -20);
 }
 
 // ---------- Draw ----------
 function drawPlayer() {
   const p = player;
-  const h = p.ducking ? p.h * 0.6 : p.h;
-  const w = p.ducking ? p.w * 1.3 : p.w;
+  const duckH = p.ducking;
+  const h = duckH ? p.h * 0.55 : p.h;
+  const w = duckH ? p.w * 1.35 : p.w;
   const x = p.x, y = p.y + (p.h - h);
 
-  ctx.fillStyle = '#e94560';                       // korpusas
+  ctx.fillStyle = '#e94560';
   ctx.fillRect(x, y + h * 0.25, w, h * 0.55);
-  ctx.fillStyle = '#f5d0a9';                       // galva
+  ctx.fillStyle = '#f5d0a9';
   ctx.fillRect(x + w * 0.15, y, w * 0.7, h * 0.28);
-  ctx.fillStyle = '#1a1a2e';                       // akis
+  ctx.fillStyle = '#1a1a2e';
   ctx.fillRect(x + w * 0.6, y + h * 0.08, w * 0.14, h * 0.07);
 
-  // kojos (bėgimo fazė)
-  if (!p.ducking) {
+  if (!duckH) {
     ctx.fillStyle = '#0f3460';
-    const phase = Math.floor(p.runPhase) % 2;
-    if (p.onGround) {
-      if (phase === 0) {
+    if (!p.onGround) {
+      ctx.fillRect(x + w * 0.15, y + h * 0.8, w * 0.65, h * 0.14);
+    } else {
+      const ph = Math.floor(p.runPhase) % 2;
+      if (ph === 0) {
         ctx.fillRect(x + w * 0.1, y + h * 0.8, w * 0.3, h * 0.2);
         ctx.fillRect(x + w * 0.6, y + h * 0.85, w * 0.3, h * 0.15);
       } else {
         ctx.fillRect(x + w * 0.15, y + h * 0.85, w * 0.3, h * 0.15);
         ctx.fillRect(x + w * 0.55, y + h * 0.8, w * 0.3, h * 0.2);
       }
-    } else {
-      // ore: sulenktos kojos
-      ctx.fillRect(x + w * 0.15, y + h * 0.8, w * 0.65, h * 0.14);
     }
+  }
+}
+
+function drawObstacle(o) {
+  if (o.type === 'cactus') {
+    ctx.fillStyle = '#2ecc71';
+    for (let i = 0; i < o.count; i++) {
+      const cx = o.x + i * (o.cw + 6);
+      ctx.fillRect(cx, o.y, o.cw, o.h);
+      ctx.fillRect(cx - o.cw * 0.3, o.y + o.h * 0.3, o.cw * 0.3, o.h * 0.15);
+      ctx.fillRect(cx + o.cw, o.y + o.h * 0.45, o.cw * 0.3, o.h * 0.15);
+    }
+  } else if (o.type === 'bird') {
+    ctx.fillStyle = '#9b59b6';
+    ctx.fillRect(o.x, o.y + o.h * 0.3, o.w, o.h * 0.4);
+    const up = Math.sin(o.flap) > 0;
+    ctx.fillRect(o.x + o.w * 0.25, up ? o.y : o.y + o.h * 0.6, o.w * 0.5, o.h * 0.3);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(o.x + o.w * 0.8, o.y + o.h * 0.35, o.w * 0.12, o.h * 0.12);
+  } else {
+    ctx.fillStyle = '#7f8c8d';
+    ctx.fillRect(o.x, o.y + o.h * 0.3, o.w, o.h * 0.7);
+    ctx.fillRect(o.x + o.w * 0.15, o.y, o.w * 0.7, o.h * 0.4);
   }
 }
 
 function draw() {
   ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-
   ctx.fillStyle = '#1a1a2e';
   ctx.fillRect(0, 0, view.w, view.h);
-
   ctx.fillStyle = '#16213e';
   ctx.fillRect(0, world.groundY, view.w, view.h - world.groundY);
   ctx.fillStyle = '#0f3460';
   ctx.fillRect(0, world.groundY, view.w, 3);
 
+  for (const o of obstacles) drawObstacle(o);
   drawPlayer();
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '16px monospace';
-  ctx.fillText('PIXEL RUN – veikėjas #2', 12, 28);
+  ctx.fillText(`PIXEL RUN #3  dist: ${Math.floor(world.distance / 10)}m  greitis: ${Math.round(world.speed)}`, 12, 28);
+
+  if (world.state === 'over') {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, view.w, view.h);
+    ctx.fillStyle = '#e94560';
+    ctx.font = 'bold 28px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', view.w / 2, view.h / 2 - 10);
+    ctx.fillStyle = '#fff';
+    ctx.font = '16px monospace';
+    ctx.fillText('Bakstelėk / Space – iš naujo', view.w / 2, view.h / 2 + 24);
+    ctx.textAlign = 'left';
+  }
 }
 
-// ---------- Game loop ----------
 let lastTime = 0;
 let accumulator = 0;
 let fpsTime = 0;
@@ -160,19 +263,16 @@ let fpsFrames = 0;
 
 function frame(now) {
   requestAnimationFrame(frame);
-
   if (!lastTime) lastTime = now;
   let frameTime = (now - lastTime) / 1000;
   lastTime = now;
   if (frameTime > MAX_FRAME_TIME) frameTime = MAX_FRAME_TIME;
-
   accumulator += frameTime;
   while (accumulator >= FIXED_STEP) {
     update(FIXED_STEP);
     accumulator -= FIXED_STEP;
   }
   draw();
-
   fpsFrames++;
   fpsTime += frameTime;
   if (fpsTime >= 0.5) {
@@ -183,7 +283,7 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// Laikinas klaviatūros testavimas (pilnas valdymas bus #4)
+// Laikinas klaviatūros testavimas (#4 bus pilnas touch valdymas)
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code === 'ArrowUp') jump();
   if (e.code === 'ArrowDown') duck();
